@@ -1,0 +1,873 @@
+// ===== State Variables for Reports =====
+let chartInstance = null;
+let reportChartData = null;
+let isLoadingReport = false;
+let reportError = null;
+let isDisplayingQuickReport = false; // Flag to prevent auto-fetch during quick reports
+
+// Logout
+document.getElementById('logoutBtn')?.addEventListener('click', function() {
+  if (confirm('Are you sure you want to log out?')) {
+    window.location.href = 'Login.html';
+  }
+});
+
+/**
+ * Global "Add New Item" button handler - works for both Admin and Owner
+ */
+function handleAddNewItem() {
+  console.log('[Owner] handleAddNewItem called');
+  openNewItemModal();
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+  // Set up tab switching
+  document.querySelectorAll('.tab-btn').forEach(button => {
+    button.addEventListener('click', function() {
+      const tabId = this.dataset.tab;
+      showTab(tabId, this);
+    });
+  });
+
+  // Set default active tab
+  const defaultTabButton = document.querySelector('.tab-btn.active');
+  if (defaultTabButton) {
+    showTab(defaultTabButton.dataset.tab, defaultTabButton);
+  }
+
+  // Initialize chart if reports tab is active on load
+  if (document.getElementById('reportsTab')?.classList.contains('active')) {
+    initializeReports();
+  }
+
+  // Set default dates
+  const today = new Date().toISOString().split('T')[0];
+  document.getElementById('orderDate')?.setAttribute('value', today);
+  document.getElementById('reportStartDate')?.setAttribute('value', today);
+  document.getElementById('reportEndDate')?.setAttribute('value', today);
+
+  // Set up report date input listeners for auto-generation
+  const reportStartDate = document.getElementById('reportStartDate');
+  const reportEndDate = document.getElementById('reportEndDate');
+  
+  if (reportStartDate) {
+    reportStartDate.addEventListener('change', () => {
+      if (!isDisplayingQuickReport && document.getElementById('reportsTab')?.classList.contains('active')) {
+        fetchAndRenderSalesReport();
+      }
+    });
+  }
+
+  if (reportEndDate) {
+    reportEndDate.addEventListener('change', () => {
+      if (!isDisplayingQuickReport && document.getElementById('reportsTab')?.classList.contains('active')) {
+        fetchAndRenderSalesReport();
+      }
+    });
+  }
+
+  // Set up order search and filter listeners
+  document.getElementById('orderSearch')?.addEventListener('input', function(e) {
+    const searchTerm = e.target.value.toLowerCase();
+    document.querySelectorAll('.order-card').forEach(card => {
+      const text = card.textContent.toLowerCase();
+      card.style.display = text.includes(searchTerm) ? '' : 'none';
+    });
+  });
+
+  document.getElementById('statusFilter')?.addEventListener('change', function(e) {
+    const status = e.target.value;
+    document.querySelectorAll('.order-card').forEach(card => {
+      if (status === 'all') {
+        card.style.display = '';
+        return;
+      }
+      const badge = card.querySelector('.status-badge');
+      card.style.display = badge && badge.classList.contains(status) ? '' : 'none';
+    });
+  });
+
+  // Orders date filter
+  document.getElementById('orderDate')?.addEventListener('change', function(e) {
+    const selectedDate = e.target.value;
+    if (!selectedDate) {
+      // If no date selected, show all cards
+      document.querySelectorAll('.order-card').forEach(card => {
+        card.style.display = '';
+      });
+      return;
+    }
+
+    const filterDate = new Date(selectedDate).toDateString();
+    
+    document.querySelectorAll('.order-card').forEach(card => {
+      const orderTimeElement = card.querySelector('.order-time');
+      if (orderTimeElement) {
+        const orderDateText = orderTimeElement.textContent.trim();
+        // Parse the order date from the displayed date/time string
+        const orderDate = new Date(orderDateText).toDateString();
+        card.style.display = orderDate === filterDate ? '' : 'none';
+      } else {
+        card.style.display = '';
+      }
+    });
+  });
+
+  // Set up quick report buttons
+  document.querySelectorAll('.quick-report-btn').forEach(button => {
+    button.addEventListener('click', function() {
+      const reportType = this.dataset.reportType;
+      loadQuickReport(reportType);
+    });
+  });
+
+  // Set up "Add New Item" button event listener
+  const addNewItemBtn = document.getElementById('addNewItemBtn');
+  if (addNewItemBtn) {
+    addNewItemBtn.addEventListener('click', function() {
+      handleAddNewItem();
+    });
+  }
+
+  // Set up modal close button listeners
+  const modalCloseBtn = document.getElementById('modalCloseBtn');
+  if (modalCloseBtn) {
+    modalCloseBtn.addEventListener('click', closeModal);
+  }
+
+  const modalCancelBtn = document.getElementById('modalCancelBtn');
+  if (modalCancelBtn) {
+    modalCancelBtn.addEventListener('click', closeModal);
+  }
+
+  // Set up modal background click to close
+  const itemModal = document.getElementById('itemModal');
+  if (itemModal) {
+    itemModal.addEventListener('click', function(e) {
+      if (e.target === this) closeModal();
+    });
+  }
+
+  // Set up payment screenshot modal
+  const paymentModal = document.getElementById('screenshot-modal');
+  const closeModalButton = paymentModal ? paymentModal.querySelector('.close-button') : null;
+  
+  if (closeModalButton) {
+    closeModalButton.addEventListener('click', closePaymentModal);
+  }
+  
+  window.addEventListener('click', (event) => {
+    if (event.target === paymentModal) {
+      closePaymentModal();
+    }
+  });
+});
+
+// Tab switching
+function showTab(tabId, clickedButton) {
+  // Hide all tabs
+  document.querySelectorAll('.tab-content').forEach(tab => {
+    tab.classList.remove('active');
+  });
+  
+  // Remove active class from all buttons
+  document.querySelectorAll('.tab-btn').forEach(button => {
+    button.classList.remove('active');
+  });
+  
+  // Show selected tab
+  document.getElementById(tabId).classList.add('active');
+  
+  // Add active class to clicked button
+  if (clickedButton) {
+    clickedButton.classList.add('active');
+  } else {
+    // Fallback if clickedButton is not provided (e.g., initial load)
+    document.querySelector(`.tab-btn[data-tab="${tabId}"]`).classList.add('active');
+  }
+  
+  // Load content based on tab
+  if (tabId === 'reportsTab') {
+    setTimeout(initializeReports, 100);
+  } else if (tabId === 'ordersTab') {
+    loadOrders();
+  } else if (tabId === 'inventoryTab') {
+    renderInventoryOwner();
+  }
+}
+
+// ===== Payment Modal Functions =====
+
+/**
+ * Open payment modal with screenshot image
+ * @param {string} imageUrl - URL of the payment screenshot
+ */
+function openPaymentModal(imageUrl) {
+  const paymentModal = document.getElementById('screenshot-modal');
+  const modalImage = document.getElementById('screenshot-image');
+  
+  if (paymentModal && modalImage && imageUrl) {
+    modalImage.src = imageUrl;
+    paymentModal.style.display = 'flex';
+  } else {
+    alert('No payment screenshot available for this order.');
+  }
+}
+
+/**
+ * Close payment modal
+ */
+function closePaymentModal() {
+  const paymentModal = document.getElementById('screenshot-modal');
+  if (paymentModal) {
+    paymentModal.style.display = 'none';
+  }
+}
+
+/**
+ * Initialize reports tab and load initial data
+ */
+function initializeReports() {
+  if (!isDisplayingQuickReport) {
+    fetchAndRenderSalesReport();
+  }
+}
+
+/**
+ * Generate report - called from the Generate Report button
+ */
+function generateReport() {
+  fetchAndRenderSalesReport();
+}
+
+/**
+ * Fetch sales data from backend and render chart + metrics
+ */
+async function fetchAndRenderSalesReport() {
+  const startDate = document.getElementById('reportStartDate')?.value;
+  const endDate = document.getElementById('reportEndDate')?.value;
+
+  if (!startDate || !endDate) {
+    showReportError('Please select both start and end dates');
+    return;
+  }
+
+  if (new Date(startDate) > new Date(endDate)) {
+    showReportError('Start date must be before end date');
+    return;
+  }
+
+  // Show loading state
+  setReportLoading(true);
+  clearReportError();
+
+  try {
+    // Fetch data from backend API
+    const response = await fetch(`/api/reports/sales?startDate=${startDate}&endDate=${endDate}`);
+    
+    if (!response.ok) {
+      const errorData = await response.json();
+      throw new Error(errorData.message || `HTTP Error: ${response.status}`);
+    }
+
+    const chartData = await response.json();
+    
+    // Store the data
+    reportChartData = chartData;
+    
+    // Render the chart
+    renderSalesChart(chartData);
+    
+    // Update metrics
+    updateReportMetrics(chartData.summary);
+
+  } catch (error) {
+    console.error('Error fetching sales report:', error);
+    showReportError(`Failed to load report: ${error.message}`);
+  } finally {
+    setReportLoading(false);
+  }
+}
+
+/**
+ * Render the sales chart using Chart.js
+ * @param {Object} chartData - Data from API with labels and datasets
+ */
+function renderSalesChart(chartData) {
+  const canvasElement = document.getElementById('salesChart');
+  
+  if (!canvasElement) {
+    console.error('Canvas element for chart not found');
+    return;
+  }
+
+  // Destroy existing chart instance if it exists
+  if (chartInstance) {
+    chartInstance.destroy();
+  }
+
+  // Create new chart
+  chartInstance = new Chart(canvasElement, {
+    type: 'line',
+    data: {
+      labels: chartData.labels,
+      datasets: [
+        {
+          label: chartData.datasets[0].label || 'Daily Sales (₱)',
+          data: chartData.datasets[0].data,
+          backgroundColor: 'rgba(75, 192, 192, 0.1)',
+          borderColor: 'rgba(75, 192, 192, 1)',
+          borderWidth: 3,
+          fill: true,
+          tension: 0.4,
+          pointRadius: 6,
+          pointHoverRadius: 8,
+          pointBackgroundColor: 'rgba(75, 192, 192, 1)',
+          pointBorderColor: '#fff',
+          pointBorderWidth: 2,
+          pointHoverBackgroundColor: '#fff',
+          pointHoverBorderColor: 'rgba(75, 192, 192, 1)'
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: true,
+      interaction: {
+        mode: 'index',
+        intersect: false
+      },
+      plugins: {
+        legend: {
+          display: true,
+          position: 'top',
+          labels: {
+            usePointStyle: true,
+            padding: 20,
+            font: {
+              size: 13,
+              weight: 'bold'
+            },
+            color: '#374151'
+          }
+        },
+        tooltip: {
+          enabled: true,
+          backgroundColor: 'rgba(0, 0, 0, 0.8)',
+          padding: 12,
+          titleFont: {
+            size: 14,
+            weight: 'bold'
+          },
+          bodyFont: {
+            size: 13
+          },
+          callbacks: {
+            label: function(context) {
+              return `₱${context.parsed.y.toFixed(2)}`;
+            }
+          }
+        }
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          grid: {
+            color: 'rgba(200, 200, 200, 0.2)',
+            drawBorder: false
+          },
+          ticks: {
+            callback: function(value) {
+              return '₱' + value.toFixed(0);
+            },
+            font: {
+              size: 12
+            },
+            color: '#6B7280'
+          }
+        },
+        x: {
+          grid: {
+            display: false,
+            drawBorder: false
+          },
+          ticks: {
+            font: {
+              size: 12
+            },
+            color: '#6B7280'
+          }
+        }
+      }
+    }
+  });
+}
+
+/**
+ * Update the metrics cards with summary data
+ * @param {Object} summary - Summary data from API response
+ */
+function updateReportMetrics(summary) {
+  if (!summary) return;
+
+  // Update Total Sales metric
+  const totalSalesElement = document.querySelector('[data-metric="total-sales"] .metric-value');
+  if (totalSalesElement) {
+    totalSalesElement.textContent = `₱${summary.totalRevenue.toFixed(2)}`;
+  }
+
+  // Update Total Orders metric
+  const totalOrdersElement = document.querySelector('[data-metric="total-orders"] .metric-value');
+  if (totalOrdersElement) {
+    totalOrdersElement.textContent = summary.totalOrdersCompleted;
+  }
+
+  // Update Average Order metric
+  const averageOrderElement = document.querySelector('[data-metric="average-order"] .metric-value');
+  if (averageOrderElement) {
+    const avgOrder = summary.totalOrdersCompleted > 0 
+      ? (summary.totalRevenue / summary.totalOrdersCompleted).toFixed(2)
+      : '0.00';
+    averageOrderElement.textContent = `₱${avgOrder}`;
+  }
+
+  // Add additional metrics display
+  console.log('Sales Report Summary:', {
+    'Total Revenue': `₱${summary.totalRevenue.toFixed(2)}`,
+    'Average Daily Sales': `₱${summary.averageDailySales}`,
+    'Max Daily Sales': `₱${summary.maxDailySales}`,
+    'Min Daily Sales': `₱${summary.minDailySales}`,
+    'Days with Sales': summary.daysWithSales,
+    'Total Days': summary.totalDaysInRange,
+    'Total Orders': summary.totalOrdersCompleted
+  });
+}
+
+/**
+ * Set loading state for report
+ */
+function setReportLoading(loading) {
+  isLoadingReport = loading;
+  const generateBtn = document.querySelector('button[onclick="generateReport()"]');
+  
+  if (generateBtn) {
+    if (loading) {
+      generateBtn.disabled = true;
+      generateBtn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading...';
+    } else {
+      generateBtn.disabled = false;
+      generateBtn.innerHTML = '<i class="fas fa-sync" aria-hidden="true"></i> Generate Report';
+    }
+  }
+}
+
+/**
+ * Show error message in reports section
+ */
+function showReportError(message) {
+  reportError = message;
+  console.error('Report Error:', message);
+  
+  // Display error in UI
+  const chartContainer = document.querySelector('.chart-container');
+  if (chartContainer) {
+    let errorDiv = chartContainer.querySelector('.report-error');
+    if (!errorDiv) {
+      errorDiv = document.createElement('div');
+      errorDiv.className = 'report-error';
+      chartContainer.insertBefore(errorDiv, chartContainer.firstChild);
+    }
+    errorDiv.textContent = `⚠️ ${message}`;
+    errorDiv.style.display = 'block';
+    errorDiv.style.padding = '15px';
+    errorDiv.style.marginBottom = '15px';
+    errorDiv.style.backgroundColor = '#fee';
+    errorDiv.style.borderLeft = '4px solid #f44';
+    errorDiv.style.borderRadius = '4px';
+    errorDiv.style.color = '#c33';
+  }
+}
+
+/**
+ * Clear any error messages
+ */
+function clearReportError() {
+  reportError = null;
+  const errorDiv = document.querySelector('.report-error');
+  if (errorDiv) {
+    errorDiv.style.display = 'none';
+  }
+}
+
+/**
+ * Load a quick report (daily, weekly, monthly, yearly)
+ */
+async function loadQuickReport(reportType) {
+  try {
+    console.log(`Loading ${reportType} report...`);
+    isDisplayingQuickReport = true; // Prevent date input auto-fetch
+    setReportLoading(true);
+    clearReportError();
+
+    // Show reports tab
+    const reportsTab = document.getElementById('reportsTab');
+    const tabButtons = document.querySelectorAll('.tab-btn');
+    tabButtons.forEach(btn => {
+      if (btn.dataset.tab === 'reportsTab') {
+        showTab('reportsTab', btn);
+      }
+    });
+
+    // Fetch the appropriate report endpoint
+    console.log(`Fetching /api/reports/${reportType}`);
+    const response = await fetch(`/api/reports/${reportType}`);
+    console.log(`Response status: ${response.status}`);
+    
+    if (!response.ok) {
+      const errorData = await response.json();
+      throw new Error(errorData.message || `Failed to load ${reportType} report`);
+    }
+
+    const reportData = await response.json();
+    console.log(`Report data received:`, reportData);
+
+    // All reports now have consistent format with labels and data
+    const chartContainer = document.querySelector('.chart-container');
+    if (chartContainer) {
+      chartContainer.style.display = 'block';
+    }
+    
+    // Render chart with report data
+    console.log(`Rendering ${reportType} report chart...`);
+    renderQuickReportChart(reportData, reportType);
+    
+    // Update metrics with quick report data
+    updateQuickReportMetrics(reportData, reportType);
+
+    console.log(`${reportType.charAt(0).toUpperCase() + reportType.slice(1)} Report:`, reportData);
+    setReportLoading(false);
+    isDisplayingQuickReport = false; // Allow date input auto-fetch again
+
+  } catch (error) {
+    console.error('Error loading quick report:', error);
+    showReportError(error.message || `Failed to load ${reportType} report`);
+    setReportLoading(false);
+    isDisplayingQuickReport = false; // Allow date input auto-fetch again on error
+  }
+}
+
+/**
+ * Update metrics for daily report
+ */
+function updateDailyMetrics(data) {
+  const metricsMap = {
+    'total-sales': `₱${data.totalRevenue.toFixed(2)}`,
+    'total-orders': data.totalOrders,
+    'average-order': `₱${data.averageOrderValue.toFixed(2)}`
+  };
+
+  Object.entries(metricsMap).forEach(([metricKey, value]) => {
+    const metric = document.querySelector(`[data-metric="${metricKey}"]`);
+    if (metric) {
+      const valueElement = metric.querySelector('.metric-value');
+      if (valueElement) {
+        valueElement.textContent = value;
+      }
+    }
+  });
+}
+
+/**
+ * Update metrics for quick reports (daily, weekly, monthly, yearly)
+ */
+function updateQuickReportMetrics(data, reportType) {
+  const totalSalesElement = document.querySelector('[data-metric="total-sales"] .metric-value');
+  if (totalSalesElement) {
+    totalSalesElement.textContent = `₱${data.totalRevenue.toFixed(2)}`;
+  }
+
+  const totalOrdersElement = document.querySelector('[data-metric="total-orders"] .metric-value');
+  if (totalOrdersElement) {
+    totalOrdersElement.textContent = data.totalOrders || 0;
+  }
+
+  const averageOrderElement = document.querySelector('[data-metric="average-order"] .metric-value');
+  if (averageOrderElement) {
+    let avgValue = 0;
+    if (data.totalOrders > 0) {
+      avgValue = (data.totalRevenue / data.totalOrders).toFixed(2);
+    }
+    averageOrderElement.textContent = `₱${avgValue}`;
+  }
+
+  console.log(`${reportType.toUpperCase()} Report Metrics:`, {
+    'Total Revenue': `₱${data.totalRevenue.toFixed(2)}`,
+    'Total Orders': data.totalOrders || 0,
+    'Average per Order': `₱${(data.totalOrders > 0 ? data.totalRevenue / data.totalOrders : 0).toFixed(2)}`
+  });
+}
+
+/**
+ * Render chart for quick reports
+ */
+function renderQuickReportChart(data, reportType) {
+  const ctx = document.getElementById('salesChart');
+  if (!ctx) {
+    console.error('Chart container not found');
+    return;
+  }
+
+  // Determine chart title based on report type
+  const titles = {
+    daily: 'Daily Sales Report',
+    weekly: 'Weekly Sales Report',
+    monthly: 'Monthly Sales Report',
+    yearly: 'Yearly Sales Report'
+  };
+
+  const chartTitle = titles[reportType] || 'Sales Report';
+
+  // Destroy previous chart if it exists
+  if (chartInstance) {
+    chartInstance.destroy();
+  }
+
+  // Create new chart
+  chartInstance = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: data.labels,
+      datasets: [{
+        label: 'Sales (₱)',
+        data: data.data,
+        backgroundColor: 'rgba(102, 126, 234, 0.1)',
+        borderColor: 'rgba(102, 126, 234, 1)',
+        borderWidth: 3,
+        fill: true,
+        tension: 0.4,
+        pointRadius: 6,
+        pointHoverRadius: 8,
+        pointBackgroundColor: 'rgba(102, 126, 234, 1)',
+        pointBorderColor: '#fff',
+        pointBorderWidth: 2
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: true,
+      plugins: {
+        legend: {
+          display: true,
+          position: 'top',
+          labels: {
+            usePointStyle: true,
+            padding: 20,
+            font: {
+              size: 13,
+              weight: 'bold'
+            },
+            color: '#374151'
+          }
+        },
+        tooltip: {
+          enabled: true,
+          backgroundColor: 'rgba(0, 0, 0, 0.8)',
+          padding: 12,
+          titleFont: {
+            size: 14,
+            weight: 'bold'
+          },
+          bodyFont: {
+            size: 13
+          },
+          callbacks: {
+            label: function(context) {
+              return `₱${context.parsed.y.toFixed(2)}`;
+            }
+          }
+        }
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          grid: {
+            color: 'rgba(200, 200, 200, 0.2)',
+            drawBorder: false
+          },
+          ticks: {
+            callback: function(value) {
+              return '₱' + value.toFixed(0);
+            },
+            font: {
+              size: 12
+            },
+            color: '#6B7280'
+          }
+        },
+        x: {
+          grid: {
+            display: false,
+            drawBorder: false
+          },
+          ticks: {
+            font: {
+              size: 12
+            },
+            color: '#6B7280'
+          }
+        }
+      }
+    }
+  });
+}
+
+// ===== SUPER ADMIN INVENTORY MANAGEMENT =====
+
+/**
+ * Handle item editing for Super Admin
+ * Opens modal with item data and enables full editing
+ */
+async function handleEditItem(itemId) {
+  try {
+    const token = localStorage.getItem('token');
+    const headers = {};
+    if (token) {
+      headers['x-auth-token'] = token;
+    }
+
+    const response = await fetch(`/api/inventory/${itemId}`, {
+      headers: headers
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    const item = await response.json();
+
+    // Pre-fill modal with item data
+    document.getElementById('itemName').value = item.itemName || '';
+    document.getElementById('itemCategory').value = item.category || '';
+    const priceEl = document.getElementById('itemPrice');
+    if (priceEl) priceEl.value = item.price !== undefined ? item.price : '';
+    const unitEl = document.getElementById('itemUnit');
+    if (unitEl) unitEl.value = item.unit || 'pcs';
+    document.getElementById('itemStock').value = item.quantity !== undefined ? item.quantity : 0;
+    document.getElementById('itemAlertLevel').value = item.alertLevel !== undefined ? item.alertLevel : 0;
+    document.getElementById('itemDescription').value = item.description || '';
+    
+    // Handle image
+    if (item.image) {
+      const prev = document.getElementById('itemPreview');
+      if (prev) {
+        prev.src = item.image;
+        prev.style.display = '';
+      }
+      const hid = document.getElementById('itemImageData');
+      if (hid) hid.value = item.image;
+    } else {
+      const prev = document.getElementById('itemPreview');
+      if (prev) prev.style.display = 'none';
+      const hid = document.getElementById('itemImageData');
+      if (hid) hid.value = '';
+    }
+
+    // Store the item ID for form submission
+    const idxField = document.getElementById('itemEditIndex');
+    if (idxField) idxField.value = item._id;
+
+    // Open modal
+    openAddItemModal();
+    console.log('[Owner] Edit item opened:', item);
+  } catch (error) {
+    console.error('Error fetching item for edit:', error);
+    alert('Failed to load item for editing. Please try again.');
+  }
+}
+
+/**
+ * Handle item deletion for Super Admin
+ * Shows confirmation dialog before deleting
+ */
+async function handleDeleteItem(itemId) {
+  if (!confirm('Are you sure you want to delete this item? This action cannot be undone.')) {
+    return;
+  }
+
+  try {
+    const token = localStorage.getItem('token');
+    console.log('[Owner Delete] Token from localStorage:', token ? 'Present' : 'Missing');
+    
+    if (!token) {
+      alert('Authentication token not found. Please log in again.');
+      window.location.href = 'Login.html';
+      return;
+    }
+
+    const headers = {
+      'x-auth-token': token,
+      'Content-Type': 'application/json'
+    };
+
+    console.log('[Owner Delete] Sending DELETE request to /api/inventory/' + itemId);
+    const response = await fetch(`/api/inventory/${itemId}`, {
+      method: 'DELETE',
+      headers: headers
+    });
+
+    console.log('[Owner Delete] Response status:', response.status);
+
+    if (!response.ok) {
+      const errorData = await response.text();
+      console.error('[Owner Delete] Error response:', errorData);
+      throw new Error(`HTTP error! status: ${response.status}. ${errorData}`);
+    }
+
+    const result = await response.json();
+    console.log('[Owner] Item deleted successfully:', result);
+
+    // Re-render inventory after successful deletion
+    await renderInventoryOwner('inventoryRows');
+    alert('Item deleted successfully.');
+  } catch (error) {
+    console.error('Error deleting item:', error);
+    alert(`Failed to delete item: ${error.message}`);
+  }
+}
+
+/**
+ * Handle toggle item availability for Owner
+ * Calls PATCH /api/inventory/:id with { isAvailable: !currentStatus }
+ */
+async function handleToggleAvailability(itemId, currentStatus) {
+  try {
+    const token = localStorage.getItem('token');
+    const headers = {
+      'Content-Type': 'application/json'
+    };
+    if (token) {
+      headers['x-auth-token'] = token;
+    }
+
+    const response = await fetch(`/api/inventory/${itemId}`, {
+      method: 'PATCH',
+      headers: headers,
+      body: JSON.stringify({ isAvailable: !currentStatus })
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+
+    const updatedItem = await response.json();
+    console.log('[Owner] Availability toggled for item:', itemId, 'New status:', updatedItem.isAvailable);
+    
+    // Re-render inventory to show updated status
+    renderInventoryOwner();
+    
+    // Optional: Show success toast/notification
+    const statusText = updatedItem.isAvailable ? 'Available' : 'Unavailable';
+    console.log(`Item marked as ${statusText}`);
+  } catch (error) {
+    console.error('Error toggling item availability:', error);
+    alert('Failed to update item availability. Please try again.');
+  }
+}

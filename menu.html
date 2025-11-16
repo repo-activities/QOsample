@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Order Now - Quick Order</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="css/menu.css">
+    <link rel="stylesheet" href="css/dark-mode.css">
+    <script src="js/menu.js" type="module" defer></script>
+    <script src="js/dark-mode.js"></script>
+</head>
+<body>
+    <!-- Navigation -->
+    <nav class="navbar" id="navbar">
+        <div class="logo">
+            <i class="fas fa-utensils"></i>
+            Quick Order
+        </div>
+        <div class="nav-links">
+            <a href="#" id="aboutLink">About</a>
+            <a href="#" id="contactsLink">Contact</a>
+            <button id="darkModeToggle" class="dark-mode-toggle">🌙</button>
+        </div>
+    </nav>
+
+    <!-- Back Button Section -->
+    <div class="back-button-section">
+        <button id="backBtn" class="back-button">
+            <i class="fas fa-chevron-left"></i> 
+        </button>
+    </div>
+
+    <!-- Main Container -->
+    <div class="container">
+        <!-- Hero Banner -->
+        <div class="hero-banner">
+            <div class="hero-content">
+                <h1>🍔 Order Your Favorites</h1>
+                <p>Delicious meals delivered fresh to your door</p>
+            </div>
+        </div>
+
+        <!-- Search and Filter -->
+        <div class="search-filter">
+            <div class="search-box">
+                <i class="fas fa-search"></i>
+                <input type="text" id="searchInput" placeholder="Search for dishes..." onkeyup="searchItems()">
+            </div>
+            <select id="categorySelect" class="category-select" onchange="filterCategory()">
+                <option value="all">All Categories</option>
+                <option value="burger">Burgers</option>
+                <option value="pizza">Pizza</option>
+                <option value="others">Snacks</option>
+                <option value="drinks">Drinks</option>
+                <option value="rice">Rice Meals</option>
+                <option value="pasta">Pastas</option>
+                <option value="coffee">Coffee</option>
+            </select>
+        </div>
+
+        <!-- Form -->
+        <form action="orderedList.html">
+            <!-- Dynamic Menu Content Will Be Inserted Here by menu.js -->
+            <div id="dynamic-menu-container"></div>
+        </form>
+    </div>
+
+    <!-- Floating Order Button - Fixed Position -->
+    <div class="order-section">
+        <button type="button" class="order-btn" id="orderButton">
+            <i class="fas fa-shopping-cart"></i>
+            View Order
+            <span class="order-count" id="orderCount">0</span>
+        </button>
+    </div>
+
+    <!-- Modals -->
+    <div id="aboutModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>About Quick Order</h2>
+                <button class="close-btn" onclick="closeModal('aboutModal')" title="Close about section" aria-label="Close about modal">
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                Welcome to Quick Order! We offer a variety of delicious burgers, pizzas, snacks, and drinks at affordable prices. Our mission is to provide fast, convenient, and quality food ordering for everyone. Enjoy browsing our menu and place your order with ease!
+            </div>
+        </div>
+    </div>
+
+    <div id="contactsModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>Contact Us</h2>
+                <button class="close-btn" onclick="closeModal('contactsModal')" title="Close contact info" aria-label="Close contacts modal">
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                For inquiries, feedback, or support, contact us at:<br><br>
+                <strong>Email:</strong> quickorder@example.com<br>
+                <strong>Phone:</strong> 0917-123-4567<br>
+                <strong>Facebook:</strong> <a href="https://facebook.com/quickorder" target="_blank" rel="noopener" class="social-link">facebook.com/quickorder</a>
+            </div>
+        </div>
+    </div>
+
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+        const aboutLink = document.getElementById('aboutLink');
+        const contactsLink = document.getElementById('contactsLink');
+        const aboutModal = document.getElementById('aboutModal');
+        const contactsModal = document.getElementById('contactsModal');
+
+        function openModal(modalId) {
+          document.getElementById(modalId).style.display = 'flex';
+        }
+
+        window.closeModal = function(modalId) {
+          document.getElementById(modalId).style.display = 'none';
+        };
+
+        aboutLink.addEventListener('click', (e) => {
+          e.preventDefault();
+          openModal('aboutModal');
+        });
+
+        contactsLink.addEventListener('click', (e) => {
+          e.preventDefault();
+          openModal('contactsModal');
+        });
+
+        // Close modal when clicking outside
+        window.addEventListener('click', function(e) {
+          if (e.target === aboutModal) aboutModal.style.display = 'none';
+          if (e.target === contactsModal) contactsModal.style.display = 'none';
+        });
+
+        const backBtn = document.getElementById('backBtn');
+        if (backBtn) {
+            backBtn.addEventListener('click', function() {
+                window.location.href = 'QuickOrder.html';
+            });
+        }
+
+        const orderButton = document.getElementById('orderButton');
+        if (orderButton) {
+            orderButton.addEventListener('click', function(event) {
+                event.preventDefault();
+                if (window.orderedList && window.orderedList()) {
+                    window.location.href = 'orderedList.html';
+                }
+            });
+        }
+      });
+    </script>
+</body>
+</html>
